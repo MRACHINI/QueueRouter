@@ -62,6 +62,7 @@ from . import rule_maker as rule_maker_mod
 from . import taggers as taggers_mod
 from . import thinking as thinking_mod
 from . import tools as tools_mod
+from . import voices as voices_mod
 from .admin import AdminContext, mount_admin
 from .agents import Run, Runs, parse_tags, request_fingerprint, run_key
 from .alerts import Alerts
@@ -502,6 +503,8 @@ def create_app(
     # OpenRouter's public model list (no key): thinking levels by model name, and index scores without a key
     reference = thinking_mod.Reference(os.path.join(bootstrap.data_dir, "openrouter-models.json"))
     reference.load_file()
+    voices = voices_mod.Voices(os.path.join(bootstrap.data_dir, "qwen-voices.json"))  # of Qwen's speech models
+    voices.load()
     reference_scores = ranking.Scores()  # the index from the reference list, used while there's no key
     circuits = Circuits()
     alerts = Alerts(store, lambda: app.state.client, lambda: snapshot.names)
@@ -925,6 +928,7 @@ def create_app(
     price_attempt = [0.0]  # last catalog download attempt (at most hourly when failing)
     score_attempt = [0.0]  # the same for the strength index
     reference_attempt = [0.0]  # and for the reference model list
+    voice_attempt = [0.0]  # and for the voices of Qwen's speech models
     history: collections.deque[tuple[float, int, int]] = collections.deque(maxlen=HISTORY_POINTS)
 
     async def background() -> None:
@@ -982,6 +986,10 @@ def create_app(
             if reference.stale and time.time() - reference_attempt[0] > 3600:
                 reference_attempt[0] = time.time()
                 asyncio.ensure_future(reference.refresh(app.state.client))
+            if voices.stale(cfg().voices_refresh_days) and time.time() - voice_attempt[0] > 3600:
+                voice_attempt[0] = time.time()
+                if any(media_mod.qwen(t.upstream) for t in snapshot.upstreams.values()):  # only where they're used
+                    asyncio.ensure_future(voices.refresh(app.state.client))
             if cfg().rank_key and scores.stale and time.time() - score_attempt[0] > 3600:
                 score_attempt[0] = time.time()
                 asyncio.ensure_future(scores.refresh(app.state.client, cfg().rank_key))
@@ -1103,6 +1111,7 @@ def create_app(
     app.state.prices = prices
     app.state.scores = scores
     app.state.reference = reference  # OpenRouter's list: thinking levels by name (tests set it)
+    app.state.voices = voices  # the voices of Qwen's speech models (tests set and refresh them)
     app.state.alerts = alerts
     app.state.restart = lambda: os.kill(os.getpid(), signal.SIGTERM)  # Docker's restart policy starts us again
 
@@ -2137,6 +2146,10 @@ def create_app(
             if isinstance(payload, dict):
                 apply_rules(payload, rules_of(target.upstream.params), {})
                 if own:
+                    if own == media_mod.SPEECH_PATH and media_mod.named_voice(payload) is None:
+                        # no voice, or one of OpenAI's: the model's own first voice (another model's is refused)
+                        if first := voices.default(str(payload.get("model") or "")):
+                            payload["voice"] = first
                     payload = media_mod.qwen_request(own, payload)
                 elif native or thinking or images:
                     entry = next(
@@ -3380,6 +3393,39 @@ def create_app(
             rows.append(costs_mod.model_info(entry, price, context, listed_output(entry), made))
         return {"data": rows}
 
+    @app.get("/v1/audio/voices")
+    async def audio_voices(request: Request):
+        """The voices a speech model can speak with (app/voices.py; QueueRouter's own path: OpenAI's API has none).
+        ``model``: one of this key's speech models (default: the first); ``language``, ``gender``, ``search`` and
+        ``group`` narrow the list, ``limit`` cuts it."""
+        client, denied = authenticate(request)
+        if denied:
+            return denied
+        if unavailable := not_configured():
+            return unavailable
+        made = await media_models(client)
+        if isinstance(made, Response):
+            return made
+        speakers = {public: real for public, kind, real in made if kind == "speech"}
+        model = request.query_params.get("model") or next(iter(speakers), "")
+        if model not in speakers:
+            return error_response(f"'{model}' isn't a speech model this key can use", 404, "model_not_found")
+        found = voices_fitting(speakers[model], request.query_params)
+        if found is None:
+            return error_response(f"no list of voices is known for '{model}'", 404, "voices_unknown")
+        fit, total = found
+        limit = request.query_params.get("limit") or ""
+        shown = fit[: int(limit)] if limit.isdigit() and int(limit) > 0 else fit
+        return {
+            "object": "list",
+            "model": model,
+            "data": shown,
+            "matched": len(fit),
+            "total": total,
+            "source": voices_mod.SOURCE,
+            "read_at": round(voices.fetched_at),
+        }
+
     # -- video jobs (app/media.py): started by POST /v1/videos through the normal pipeline, followed here ---------
 
     @app.get("/v1/videos/models")
@@ -3649,6 +3695,12 @@ def create_app(
             return mcp_mod.text("Models this key can use:\n" + "\n".join(lines))
         if name == "check_video":
             return await mcp_check_video(request, client, str(args.get("job_id") or ""))
+        if name == "list_voices":
+            model = args.get("model") or next((public for public, k, _ in made if k == "speech"), None)
+            if not isinstance(model, str) or not model:
+                return mcp_mod.text("This key can use no speech model.", True)
+            real = next((r for public, _, r in made if public == model), model)
+            return mcp_mod.text(voices_said(model, real, args))
         kind = {"generate_image": "image", "generate_video": "video", "text_to_speech": "speech"}.get(
             name, "transcription"
         )
@@ -3670,6 +3722,42 @@ def create_app(
     def links(value) -> list[str]:
         return [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v.strip()]
 
+    def voices_fitting(real: str, args: Mapping) -> tuple[list[dict], int] | None:
+        """(the voices of the model ``real`` that fit ``args``: language, gender, search, group; how many it has),
+        None when no voices are known for it (app/voices.py)."""
+        known = voices.of(real)
+        if known is None:
+            return None
+        wanted = {k: str(args[k]) for k in ("language", "gender", "search", "group") if isinstance(args.get(k), str)}
+        return voices_mod.matching(known, **wanted), len(known)
+
+    def voices_said(model: str, real: str, args: Mapping) -> str:
+        """list_voices' answer: a line per voice, its id first."""
+        found = voices_fitting(real, args)
+        if found is None:
+            have = ", ".join(sorted(voices.models)) or "none"
+            return (
+                f"No list of voices is known for {model} (lists are known for: {have}). "
+                "Without a voice, text_to_speech uses the model's default."
+            )
+        fit, total = found
+        limit = args.get("limit")
+        limit = limit if isinstance(limit, int) and not isinstance(limit, bool) else 40
+        shown = fit[: max(1, min(limit, 200))]
+        groups: dict[str, int] = {}
+        for voice in fit:
+            groups[voice.get("group", "")] = groups.get(voice.get("group", ""), 0) + 1
+        said = [f"{len(fit)} of {model}'s {total} voices fit; {len(shown)} shown."]
+        said[0] += " Set voice to the id before the colon."
+        if len(shown) < len(fit):
+            said.append("Narrow the list with language, gender, search or group, or raise limit (up to 200).")
+        if len(groups) > 1:
+            said.append("Groups: " + ", ".join(f"{name} ({count})" for name, count in groups.items() if name) + ".")
+        said.extend(f"- {voices_mod.line(voice)}" for voice in shown)
+        read = time.strftime("%Y-%m-%d", time.gmtime(voices.fetched_at))
+        said.append(f"From Qwen's voice page ({voices_mod.SOURCE}), read {read}.")
+        return "\n".join(said)
+
     def spent(headers: Mapping) -> str:
         """ ", $0.0012" from what a translated answer said it cost (media.UNIT_HEADERS), else nothing."""
         cost = media_mod.units_of(headers)["media_cost"]
@@ -3684,7 +3772,8 @@ def create_app(
             body["voice"] = args["voice"]
         status, content, headers = await serve_as(request, client, media_mod.SPEECH_PATH, body)
         if status >= 400:
-            return mcp_mod.text(f"Text to speech {failure(status, content)}", True)
+            hint = " A voice must be one of the model's own: see list_voices." if "voice" in body else ""
+            return mcp_mod.text(f"Text to speech {failure(status, content)}.{hint}", True)
         mime = (headers.get("content-type") or "audio/mpeg").split(";")[0].strip()
         file_id = f"speech-{uuid.uuid4().hex}"
         keep_media(file_id, client.name, "audio", data=content, mime=mime)

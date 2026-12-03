@@ -35,7 +35,7 @@ def test_the_protocol():
     )
     names = [t["name"] for t in handled(call("tools/list"))["result"]["tools"]]
     assert names[:4] == ["list_media_models", "generate_image", "generate_video", "check_video"]
-    assert names[4:] == ["text_to_speech", "transcribe"]
+    assert names[4:] == ["list_voices", "text_to_speech", "transcribe"]
     assert handled(call("tools/call", {"name": "check_video", "arguments": {"job_id": "x"}}))["result"] == mcp.text(
         "check_video {'job_id': 'x'}"
     )

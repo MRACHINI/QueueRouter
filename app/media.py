@@ -593,18 +593,24 @@ def speech_format(payload: dict) -> str:
     return wanted if wanted in SPEECH_TYPES else "mp3"  # aac, flac: Qwen makes neither
 
 
-def speech_request(payload: dict) -> dict:
-    """OpenAI's speech request in Qwen's form. An OpenAI voice name (alloy, nova...) gets Qwen's default voice; a
-    Qwen voice name goes as it is."""
-    text = payload.get("input")
-    if not isinstance(text, str) or not text.strip():
-        raise Unsupported("input (the text to speak) is required")
+def named_voice(payload: dict) -> str | None:
+    """The voice a speech request names, None when it names none of the provider's: no voice, or one of OpenAI's
+    (alloy, nova...), which an app sends without knowing the model."""
     voice = payload.get("voice")
     if isinstance(voice, dict):  # OpenAI's custom voice: {"id": ...}
         voice = voice.get("id")
     if not isinstance(voice, str) or not voice.strip() or voice.strip().lower() in OPENAI_VOICES:
-        voice = DEFAULT_VOICE
-    spoken: dict = {"text": text, "voice": voice.strip(), "format": speech_format(payload)}
+        return None
+    return voice.strip()
+
+
+def speech_request(payload: dict) -> dict:
+    """OpenAI's speech request in Qwen's form. A Qwen voice name goes as it is; without one the model's first voice
+    was put in where its voices are known (app/voices.py, main.build_request), else Qwen's default voice is."""
+    text = payload.get("input")
+    if not isinstance(text, str) or not text.strip():
+        raise Unsupported("input (the text to speak) is required")
+    spoken: dict = {"text": text, "voice": named_voice(payload) or DEFAULT_VOICE, "format": speech_format(payload)}
     if isinstance(payload.get("sample_rate"), int):
         spoken["sample_rate"] = payload["sample_rate"]
     return {"model": payload.get("model"), "input": spoken}

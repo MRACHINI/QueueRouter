@@ -262,6 +262,13 @@ SETTING_HELP: dict[str, tuple[str, str, str]] = {
         "Images and videos kept, at most (MB)",
         "Over this, the oldest copies are deleted first.",
     ),
+    "voices_refresh_days": (
+        "Jobs",
+        "Read the speech voices again every (days)",
+        "The voices of Qwen Cloud's speech models (list_voices, /v1/audio/voices) come from its documentation; "
+        "QueueRouter reads it again this often when an upstream is on Qwen Cloud, and keeps the list it has when "
+        "that fails. 0: never (the list that shipped with this version stays).",
+    ),
     "content_log_days": (
         "Usage",
         "Keep logged content (days)",

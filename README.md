@@ -668,6 +668,7 @@ Traefik address doesn't.
 | `GET /v1/models` | all upstreams' models under their IDs for apps (see [Model names](#model-names)) + aliases, filtered to the models of the client's group, strongest first (see [Models in strength order](#models-in-strength-order)) |
 | `GET /v1/models/{id}` | one model (aliases and `model@upstream` too); other `/v1/` GETs are refused unless listed in Settings → "GET paths passed to the provider" |
 | `GET /model/info`, `GET /v1/model/info` | the same models as a LiteLLM proxy lists them, with sizes and per-token prices (see [Cost in other apps](#cost-in-other-apps)) |
+| `GET /v1/audio/voices` | the voices a speech model on Qwen Cloud can speak with (`model`, and `language`, `gender`, `search`, `group`, `limit` to narrow): id, name, gender, language, style, a sample. Read from Qwen's documentation and read again weekly (Settings → Jobs). The `list_voices` tool on `/mcp/media` gives the same |
 | `GET /v1/queue` | queue depth, your client's queued/active, estimated wait |
 | `GET /v1/opencode-config` | generated opencode provider config for your key |
 | `GET /opencode/queuerouter.js` | opencode plugin (session/task tags, priorities, model list) |

@@ -18,7 +18,8 @@ PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")  # newest first: an older
 SERVER = {"name": "queuerouter-media", "title": "QueueRouter media"}
 INSTRUCTIONS = (
     "Makes images, videos and speech, and transcribes recordings, through QueueRouter. Call list_media_models first "
-    "to see the models this key can use and what they cost. Images, speech and transcriptions come back at once. A "
+    "to see the models this key can use and what they cost. Images, speech and transcriptions come back at once. "
+    "A voice only works with the speech model it belongs to: pick one with list_voices, never a name from memory. A "
     "video takes one to three minutes: generate_video starts it, then call check_video with its job_id about every 20 "
     "seconds until it's completed or failed. Say what a video will cost before starting one over $1."
 )
@@ -114,6 +115,28 @@ TOOLS = [
         "annotations": {"readOnlyHint": True},
     },
     {
+        "name": "list_voices",
+        "title": "List a speech model's voices",
+        "description": "The voices a speech model can speak with: each one's id (what text_to_speech takes as voice), "
+        "name, gender, age, language or accent, style, what it suits, and a sample to listen to where there is one. "
+        "A model can have hundreds: narrow the list by language, gender or words to search for.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {**_STRING, "description": "A speech model's id from list_media_models (default: the first)."},
+                "language": {**_STRING, "description": "A language or accent, e.g. English, British, Korean."},
+                "gender": {**_STRING, "enum": ["female", "male"]},
+                "search": {
+                    **_STRING,
+                    "description": "Words to find in a voice's name, style or uses, e.g. calm narration, child.",
+                },
+                "group": {**_STRING, "description": "One of the model's groups of voices, as the list names them."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 40."},
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
         "name": "text_to_speech",
         "title": "Text to speech",
         "description": "Read a text aloud. Returns the audio (shown in the app when it's small), a download link and "
@@ -122,7 +145,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "text": {**_STRING, "description": "What to say."},
-                "voice": {**_STRING, "description": "A voice of the model's (e.g. longanhuan_v3.6; default its own)."},
+                "voice": {**_STRING, "description": "A voice's id from list_voices (default: the model's first)."},
                 "format": {**_STRING, "enum": ["mp3", "wav", "opus", "pcm"], "description": "Default mp3."},
                 "model": {**_STRING, "description": "A speech model's id from list_media_models (default: the first)."},
             },

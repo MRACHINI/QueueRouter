@@ -257,6 +257,7 @@ TUNABLES: dict[str, type] = {
     "job_retention_days": int,
     "media_keep_days": int,
     "media_max_mb": int,
+    "voices_refresh_days": int,
     "content_log_days": int,
     "content_log_max_kb": int,
     "structured_repair": bool,
@@ -335,6 +336,7 @@ class Settings:
     job_retention_days: int = 7  # finished jobs, batches and their files are deleted after this
     media_keep_days: int = 7  # copies of made images and videos (links /media/...) kept this long
     media_max_mb: int = 2000  # and at most this much of them: the oldest go first
+    voices_refresh_days: int = 7  # the voices of Qwen's speech models are read from its page again (0 = never)
     content_log_days: int = 7  # logged prompts/replies (clients with content logging on) kept this long
     content_log_max_kb: int = 256  # per request and per reply; longer ones are cut
     structured_repair: bool = True  # fix broken JSON replies (JSON mode, tool-call arguments)

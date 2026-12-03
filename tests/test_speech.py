@@ -58,6 +58,7 @@ def test_an_upload_as_json():
 async def test_speech_through_queuerouter(make_stack):
     stack = make_stack(models_cache_s=0)
     qwen(stack, TTS, ASR)
+    stack.app.state.voices.models = {}  # no voices known for the model: Qwen's default (tests/test_voices.py)
     store = stack.app.state.store
     async with httpx.AsyncClient(base_url=stack.url, timeout=30) as c:
         await c.get("/v1/models", headers=stack.headers)  # the speech models are listed

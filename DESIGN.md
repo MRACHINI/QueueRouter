@@ -2460,6 +2460,24 @@ applies Debian's security fixes (`apt-get upgrade`) came from the build cache, m
 while a fresh build of the same commit scanned clean. CI now passes the day as the build argument `APT_REFRESH`,
 which is part of that layer, so it is built again each day and cached within one.
 
+v0.91.0: the voices of Qwen's speech models (app/voices.py). text_to_speech took a voice, but nothing said which
+exist: a chat using /mcp/media collected names from Qwen's public pages and tried them, and a voice only works with
+the model it belongs to (another's is refused). Qwen has no API that lists voices: they are on a page of its
+documentation, a section per model (tabs of tables: id, name, gender, language or accent, style, uses, a sample),
+and the 500+ "base" voices of the 3.0 models are a spreadsheet each, linked from that page. `parse_page` reads the
+page as Markdown (its tables are HTML; a cell spanning rows counts for each), `parse_sheet` the spreadsheets (.xlsx
+read as a zip with patterns, no XML parser, no dependency), and the result is kept per model: 1,365 voices over four
+models when it was written. A copy ships (app/voices_qwen.json, a voice per line); `Voices.refresh` reads the page
+and the spreadsheets again every `voices_refresh_days` (7; 0 = never) when an upstream is on Qwen Cloud, saves it in
+the data directory, and keeps what it has when the read fails, a spreadsheet can't be had (that model's base voices
+stay) or the page gives under half the voices known (its layout changed). Given by `list_voices` on /mcp/media
+(model, language, gender, search, group, limit: a line per voice, its id first, 40 by default as a model can have
+600) and GET /v1/audio/voices (QueueRouter's own path, the same filters, JSON). A speech request without a voice of
+the model's own (none, or one of OpenAI's names) now gets the model's first listed voice where its voices are known
+(was one fixed voice for every model, `DEFAULT_VOICE`, which stays for a model without a list); a voice not on the
+list is still sent as it is, the provider decides. Only the Qwen-Audio-TTS family: its page is the only one whose
+models QueueRouter's speech translation serves.
+
 ### Later (agreed, not scheduled)
 
 - **Separate embedding slots per limit pool** (done: v0.25.0). ArliAI (and others) count `/v1/embeddings` against its
